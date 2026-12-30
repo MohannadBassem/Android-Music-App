@@ -1,5 +1,15 @@
 package com.example.musicalstructureappprototype2;
 
+import android.Manifest;
+import android.content.Context;
+import android.content.pm.PackageManager;
+import android.database.Cursor;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.provider.MediaStore;
+import android.widget.Toast;
+
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
@@ -10,29 +20,29 @@ import androidx.fragment.app.FragmentManager;
 import androidx.fragment.app.FragmentPagerAdapter;
 import androidx.viewpager.widget.ViewPager;
 
-import android.Manifest;
-import android.content.Context;
-import android.content.pm.PackageManager;
-import android.database.Cursor;
-import android.net.Uri;
-import android.os.Bundle;
-import android.provider.MediaStore;
-import android.util.Log;
-import android.widget.Toast;
-
 import com.google.android.material.tabs.TabLayout;
 
 import java.util.ArrayList;
 
 public class MainActivity extends AppCompatActivity {
     public static final int Code_Request = 1;
-    static ArrayList<Files> files;
-    static boolean shuffleBoolean = false, repeatBoolean = false;
+    static ArrayList<Files> files = new ArrayList<>();
+    static boolean shuffleBoolean = false;
+    static boolean repeatBoolean = false;
     static ArrayList<Files> MusicDuplicateFilter = new ArrayList<>();
 
+    private String getRequiredAudioPermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            return Manifest.permission.READ_MEDIA_AUDIO;
+        }
+        return Manifest.permission.READ_EXTERNAL_STORAGE;
+    }
+
     public static ArrayList<Files> FetchTheSongs(Context context) {
-        ArrayList<String> Duplicate_Detector = new ArrayList<>();
-        ArrayList<Files> TheMediaList = new ArrayList<>();
+        ArrayList<String> duplicateDetector = new ArrayList<>();
+        ArrayList<Files> mediaList = new ArrayList<>();
+        MusicDuplicateFilter.clear();
+
         Uri uri = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI;
         String[] projection = {
                 MediaStore.Audio.Media.DURATION,
@@ -41,39 +51,48 @@ public class MainActivity extends AppCompatActivity {
                 MediaStore.Audio.Media.ARTIST,
                 MediaStore.Audio.Media.DATA
         };
-        Cursor cursor = context.getContentResolver().query(uri, projection, null, null, null);
-        if (cursor != null) {
-            while (cursor.moveToNext()) {
-                String duration = cursor.getString(0);
-                String album = cursor.getString(1);
-                String title = cursor.getString(2);
-                String artist = cursor.getString(3);
-                String path = cursor.getString(4);
-                Files files = new Files(artist, album, duration, path, title);
-                Log.e("Path : " + path, "Album : " + album);
-                TheMediaList.add(files);
-                if (!Duplicate_Detector.contains(album)) {
-                    MusicDuplicateFilter.add(files);
-                    Duplicate_Detector.add(album);
+
+        try (Cursor cursor = context.getContentResolver().query(uri, projection, null, null, null)) {
+            if (cursor != null) {
+                while (cursor.moveToNext()) {
+                    String duration = cursor.getString(0);
+                    String album = cursor.getString(1);
+                    String title = cursor.getString(2);
+                    String artist = cursor.getString(3);
+                    String path = cursor.getString(4);
+                    if (path == null) {
+                        continue;
+                    }
+                    Files track = new Files(
+                            artist != null ? artist : "Unknown Artist",
+                            album != null ? album : "Unknown Album",
+                            duration != null ? duration : "0",
+                            path,
+                            title != null ? title : "Unknown Title"
+                    );
+                    mediaList.add(track);
+                    if (!duplicateDetector.contains(track.getAlbum())) {
+                        MusicDuplicateFilter.add(track);
+                        duplicateDetector.add(track.getAlbum());
+                    }
                 }
             }
-            cursor.close();
         }
-        return TheMediaList;
+        return mediaList;
     }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
-        permission();
+        requestAudioPermission();
     }
 
-    private void permission() {
-        if (ContextCompat.checkSelfPermission(getApplicationContext(), Manifest.permission.WRITE_EXTERNAL_STORAGE)
+    private void requestAudioPermission() {
+        String permission = getRequiredAudioPermission();
+        if (ContextCompat.checkSelfPermission(getApplicationContext(), permission)
                 != PackageManager.PERMISSION_GRANTED) {
-            ActivityCompat.requestPermissions(MainActivity.this, new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE}
-                    , Code_Request);
+            ActivityCompat.requestPermissions(this, new String[]{permission}, Code_Request);
         } else {
             files = FetchTheSongs(this);
             ViewPager_Initial();
@@ -81,14 +100,20 @@ public class MainActivity extends AppCompatActivity {
     }
 
     @Override
-    public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
+    public void onRequestPermissionsResult(int requestCode,
+                                           @NonNull String[] permissions,
+                                           @NonNull int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == Code_Request) {
-            if (grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
                 files = FetchTheSongs(this);
                 ViewPager_Initial();
             } else {
-                ActivityCompat.requestPermissions(MainActivity.this, new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE}, Code_Request);
+                Toast.makeText(
+                        this,
+                        "Audio permission is required to display your music library.",
+                        Toast.LENGTH_LONG
+                ).show();
             }
         }
     }
@@ -104,13 +129,11 @@ public class MainActivity extends AppCompatActivity {
     }
 
     public static class ViewPagerAdapter extends FragmentPagerAdapter {
-        private ArrayList<Fragment> fragments;
-        private ArrayList<String> titles;
+        private final ArrayList<Fragment> fragments = new ArrayList<>();
+        private final ArrayList<String> titles = new ArrayList<>();
 
         public ViewPagerAdapter(@NonNull FragmentManager fm) {
-            super(fm);
-            this.fragments = new ArrayList<>();
-            this.titles = new ArrayList<>();
+            super(fm, BEHAVIOR_RESUME_ONLY_CURRENT_FRAGMENT);
         }
 
         void addFragments(Fragment fragment, String title) {
